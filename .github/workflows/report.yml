@@ -9,12 +9,17 @@ on:
         default: false
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   report:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -28,15 +33,18 @@ jobs:
           fi
       - name: Execute notebooks
         run: |
-          mkdir -p executed
           for nb in 0*.ipynb; do
-            jupyter nbconvert --to notebook --execute "$nb" --output-dir executed
+            jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.record_timing=False "$nb"
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: risk-report
-          path: |
-            data/prices.csv
-            results/
-            executed/
-            asset_prices.png
+      - name: Commit results
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/prices.csv results asset_prices.png 0*.ipynb
+          if git diff --cached --quiet; then
+            echo "Results unchanged"
+          else
+            git commit -m "Update risk report results"
+            git push
+          fi

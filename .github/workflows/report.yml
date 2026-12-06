@@ -1,0 +1,42 @@
+name: report
+
+on:
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Download fresh prices instead of using the committed snapshot
+        type: boolean
+        default: false
+  pull_request:
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - name: Build risk report
+        run: |
+          if [ "${{ inputs.refresh }}" = "true" ] || [ ! -f data/prices.csv ]; then
+            python -m riskengine.report --refresh
+          else
+            python -m riskengine.report
+          fi
+      - name: Execute notebooks
+        run: |
+          mkdir -p executed
+          for nb in 0*.ipynb; do
+            jupyter nbconvert --to notebook --execute "$nb" --output-dir executed
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: risk-report
+          path: |
+            data/prices.csv
+            results/
+            executed/
+            asset_prices.png

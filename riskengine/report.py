@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from riskengine import backtest, es, stress, var
+from riskengine import backtest, es, garch, stress, var
 from riskengine.config import CONFIDENCE_LEVELS, DEFAULT_WEIGHTS, PORTFOLIO_VALUE
 from riskengine.data import load_prices
 from riskengine.montecarlo import monte_carlo_var_es
@@ -14,6 +14,7 @@ from riskengine.portfolio import log_returns, portfolio_returns, simple_returns
 def point_estimates(asset_returns, weights, confidence_levels=CONFIDENCE_LEVELS, seed=42):
     r = portfolio_returns(asset_returns, weights)
     asset_log = np.log1p(asset_returns)
+    garch_fit = garch.fit_garch(r.to_numpy())
     rows = []
     for c in confidence_levels:
         mc_var, mc_es = monte_carlo_var_es(asset_log, weights, c, rng=seed)
@@ -25,6 +26,7 @@ def point_estimates(asset_returns, weights, confidence_levels=CONFIDENCE_LEVELS,
             "ewma": (var.ewma_var(r, c), es.ewma_es(r, c)),
             "filtered_historical": (var.filtered_historical_var(r, c), es.filtered_historical_es(r, c)),
             "monte_carlo": (mc_var, mc_es),
+            "garch": (garch.garch_var(garch_fit, c), garch.garch_es(garch_fit, c)),
         }
         for method, (v, e) in estimates.items():
             rows.append({"method": method, "confidence": c, "var": v, "es": e})
@@ -63,6 +65,15 @@ def run(refresh=False, output="results", weights=DEFAULT_WEIGHTS, portfolio_valu
         )
     reverse = pd.DataFrame(reverse)
 
+    garch_fit = garch.fit_garch(portfolio_returns(asset_returns, weights).to_numpy())
+    garch_table = pd.DataFrame(
+        {"estimate": garch_fit.params(), "std_error": garch_fit.std_errors}
+    )
+    garch_table.loc["persistence", "estimate"] = garch_fit.persistence
+    garch_table.loc["half_life_days", "estimate"] = garch_fit.half_life
+    garch_table.loc["long_run_annual_vol", "estimate"] = np.sqrt(garch_fit.long_run_variance * 252)
+    garch_table.loc["log_likelihood", "estimate"] = garch_fit.log_likelihood
+
     estimates.to_csv(output / "point_estimates.csv", index=False)
     summary.to_csv(output / "backtest_summary.csv", index=False)
     historical.to_csv(output / "historical_stress.csv")
@@ -70,6 +81,7 @@ def run(refresh=False, output="results", weights=DEFAULT_WEIGHTS, portfolio_valu
     hypothetical.to_csv(output / "hypothetical_stress.csv")
     hypothetical_pnl.to_csv(output / "hypothetical_stress_attribution.csv")
     reverse.to_csv(output / "reverse_stress.csv", index=False)
+    garch_table.to_csv(output / "garch_fit.csv")
 
     with open(output / "summary.md", "w") as fh:
         fh.write(f"Data: {prices.index[0].date()} to {prices.index[-1].date()}, {len(prices)} trading days\n\n")
@@ -79,6 +91,7 @@ def run(refresh=False, output="results", weights=DEFAULT_WEIGHTS, portfolio_valu
             ("Historical stress", historical),
             ("Hypothetical stress", hypothetical),
             ("Reverse stress", reverse),
+            ("GARCH(1,1) fit", garch_table),
         ]:
             fh.write(f"## {title}\n\n{frame.to_markdown(floatfmt='.4f')}\n\n")
     return {
@@ -87,6 +100,7 @@ def run(refresh=False, output="results", weights=DEFAULT_WEIGHTS, portfolio_valu
         "historical_stress": historical,
         "hypothetical_stress": hypothetical,
         "reverse_stress": reverse,
+        "garch_fit": garch_table,
     }
 
 

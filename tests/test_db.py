@@ -108,3 +108,19 @@ def test_reload_is_idempotent(engine, prices):
     db.load(engine, db.build_tables(prices, n_simulations=2_000))
     after = db.query(engine, "SELECT count(*) AS n FROM risk.fact_risk_forecasts").iloc[0, 0]
     assert before == after
+
+
+def test_ml_forecasts_load_as_extra_methods(prices):
+    dates = prices.index[-50:]
+    rows = []
+    for model in ("lstm", "patchtst_hybrid"):
+        for var_method in ("normal", "filtered"):
+            rows.append(pd.DataFrame({
+                "date": dates, "model": model, "var_method": var_method,
+                "var_95": 0.01, "es_95": 0.012, "var_97_5": 0.012, "es_97_5": 0.014, "var_99": 0.015, "es_99": 0.017,
+            }))
+    tables = db.build_tables(prices, ml_forecasts=pd.concat(rows), n_simulations=500)
+    methods = set(tables["dim_method"]["method_name"])
+    assert {"lstm", "lstm_filtered", "patchtst_hybrid", "patchtst_hybrid_filtered"} <= methods
+    ml_ids = tables["dim_method"].query("family == 'machine_learning'")["method_id"]
+    assert tables["fact_risk_forecasts"]["method_id"].isin(ml_ids).sum() == 4 * 3 * 50

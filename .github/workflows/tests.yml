@@ -8,6 +8,22 @@ on:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: risk
+          POSTGRES_PASSWORD: risk
+          POSTGRES_DB: riskengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U risk -d riskengine"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://risk:risk@localhost:5432/riskengine
     strategy:
       matrix:
         python-version: ["3.10", "3.12"]

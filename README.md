@@ -4,7 +4,7 @@
 
 A Python risk engine for a multi-asset ETF portfolio. It estimates Value at Risk (VaR) and Expected Shortfall (ES) with eight methods, backtests every method on ten years of out-of-sample data, and runs historical, hypothetical and reverse stress tests.
 
-The logic lives in a tested Python package, `riskengine`. The notebooks walk through it step by step, and one command builds the full report.
+The logic lives in a tested Python package, `riskengine`. The notebooks walk through it step by step, one command builds the full report, and another loads everything into a PostgreSQL star schema where the backtests and risk analytics also run as SQL views.
 
 ## Portfolio
 
@@ -26,6 +26,10 @@ python -m riskengine.report            # full report into results/
 python -m riskengine.report --refresh  # download fresh prices first
 pytest                                 # run the test suite
 jupyter lab                            # open the notebooks
+
+docker compose up -d                   # start PostgreSQL 16
+python -m riskengine.db load           # load prices, returns, forecasts and stress results
+DATABASE_URL=postgresql+psycopg://risk:risk@localhost:5432/riskengine pytest tests/test_db.py
 ```
 
 ```python
@@ -52,8 +56,11 @@ riskengine/
   stress.py       historical, hypothetical and reverse stress tests
   numerics.py     Newton's method with bisection fallback
   report.py       command-line report
+  db.py           PostgreSQL loader and query helper
+  sql/            star schema and analytics views
 tests/            unit tests (pytest)
-01-07 notebooks   data exploration, portfolio risk, Monte Carlo, backtesting, stress testing, GARCH, ES quadrature
+01-08 notebooks   data exploration, portfolio risk, Monte Carlo, backtesting, stress testing, GARCH, ES quadrature, SQL analytics
+docker-compose.yml  local PostgreSQL
 results/          output of the latest report run
 ```
 
@@ -92,6 +99,36 @@ All figures are one-day losses as a fraction of portfolio value, unless stated o
 - *Historical scenarios* replay real windows, with start-to-end return, peak-to-trough drawdown and P&L by asset.
 - *Hypothetical scenarios* apply chosen shocks.
 - *Reverse stress test* finds the most plausible market move that produces a target loss. It moves along the covariance-implied direction and solves Σ w<sub>i</sub>(e<sup>k d<sub>i</sub></sup> − 1) = −L with Newton's method, falling back to bisection.
+
+## PostgreSQL analytics
+
+`python -m riskengine.db load` writes about 91,000 rows into a star schema in the `risk` schema:
+
+| Table | Grain | Rows |
+|---|---|---|
+| `dim_asset`, `dim_method`, `dim_scenario` | asset, VaR method, stress scenario | 5, 8, 12 |
+| `dim_date` | trading day, with year, quarter, month and month-end flag | 2,766 |
+| `fact_prices`, `fact_returns` | asset × day | 13,830 |
+| `fact_portfolio_returns` | day | 2,765 |
+| `fact_risk_forecasts` | day × method × confidence: VaR and ES | 60,360 |
+| `fact_stress_results` | scenario × asset: return and P&L | 60 |
+
+The analytics run as SQL views:
+
+| View | What it computes | SQL used |
+|---|---|---|
+| `v_backtest_summary` | Kupiec, Christoffersen independence and conditional coverage, with p-values and the ES Z2 statistic | `lag()`, conditional aggregates, `erfc` |
+| `v_rolling_breaches` | Breaches in the trailing 250 days and the Basel traffic light zone | window frames `ROWS BETWEEN 249 PRECEDING` |
+| `v_portfolio_nav`, `v_drawdown_by_year` | Portfolio value, running peak, drawdown and yearly return and volatility | running `sum(ln(1 + r))`, running `max()` |
+| `v_historical_var_by_year` | Historical VaR and ES by year | `percentile_cont`, `FILTER` |
+| `v_asset_correlations` | Correlation and annualized covariance for every asset pair | `corr()`, `covar_samp()` |
+| `v_monthly_risk` | Monthly return, realized volatility, best and worst day | grouping on `dim_date` |
+| `v_stress_summary` | Portfolio return, P&L and largest losing asset per scenario | `array_agg(... ORDER BY)` |
+| `v_backtest_daily`, `v_latest_risk` | Daily forecasts against realized losses in dollars, and the latest VaR and ES per method | `DISTINCT ON` |
+
+`tests/test_db.py` loads a synthetic portfolio into a real PostgreSQL (in CI it runs as a service container) and checks every view against the Python engine: breach counts, test p-values to 10⁻⁹, traffic lights, percentiles, correlations, drawdowns and stress returns.
+
+The rolling traffic light makes model quality easy to see. Over 2,266 days with a full 250-day history, normal VaR sat in the red zone on 681 days and Monte Carlo on 619. Filtered historical simulation was never red.
 
 ## Results
 
@@ -186,7 +223,6 @@ Each paper below is implemented in the engine.
 
 ## Roadmap
 
-- PostgreSQL storage with SQL analytics views
 - An LSTM volatility forecaster benchmarked against EWMA, GARCH and a Hugging Face PatchTST model, with forecasts fed into VaR and ES backtests
 - A model and dataset published on the Hugging Face Hub
 - A Power BI dashboard

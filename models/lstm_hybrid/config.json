@@ -1,0 +1,6 @@
+{
+  "dropout": 0.2,
+  "hidden_size": 64,
+  "n_features": 11,
+  "num_layers": 2
+}

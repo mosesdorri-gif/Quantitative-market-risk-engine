@@ -1,5 +1,6 @@
 import argparse
 import os
+from pathlib import Path
 from importlib.resources import files
 
 import numpy as np
@@ -31,6 +32,10 @@ METHODS = {
     "garch": ("volatility", "GARCH(1,1) fitted by maximum likelihood"),
 }
 
+ML_RESULTS = "results/ml/forecasts_tableau.csv"
+ML_MODELS = ("lstm", "lstm_hybrid", "patchtst", "patchtst_hybrid")
+ML_CONFIDENCE_COLUMNS = {0.95: "95", 0.975: "97_5", 0.99: "99"}
+
 TABLES = (
     "fact_stress_results",
     "fact_risk_forecasts",
@@ -61,10 +66,37 @@ def create_schema(engine):
         conn.exec_driver_sql(_sql("views.sql"))
 
 
-def build_tables(prices, weights=DEFAULT_WEIGHTS, portfolio_value=PORTFOLIO_VALUE, window=ROLLING_WINDOW, **forecast_kwargs):
+def ml_forecast_rows(ml_forecasts):
+    rows = []
+    frame = ml_forecasts[ml_forecasts["model"].isin(ML_MODELS)]
+    for (model, var_method), group in frame.groupby(["model", "var_method"]):
+        name = model if var_method == "normal" else f"{model}_{var_method}"
+        for confidence, tag in ML_CONFIDENCE_COLUMNS.items():
+            rows.append(
+                pd.DataFrame(
+                    {
+                        "date_key": pd.to_datetime(group["date"]).dt.date,
+                        "method": name,
+                        "confidence": confidence,
+                        "var": group[f"var_{tag}"].to_numpy(),
+                        "es": group[f"es_{tag}"].to_numpy(),
+                    }
+                )
+            )
+    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+
+
+def build_tables(prices, weights=DEFAULT_WEIGHTS, portfolio_value=PORTFOLIO_VALUE, window=ROLLING_WINDOW, ml_forecasts=None, **forecast_kwargs):
     w = align_weights(weights, prices.columns)
     asset_ids = {ticker: i + 1 for i, ticker in enumerate(prices.columns)}
-    method_ids = {name: i + 1 for i, name in enumerate(METHODS)}
+    ml_rows = ml_forecast_rows(ml_forecasts) if ml_forecasts is not None else pd.DataFrame()
+    methods = dict(METHODS)
+    for name in (ml_rows["method"].unique() if len(ml_rows) else []):
+        architecture = "LSTM" if name.startswith("lstm") else "PatchTST (Hugging Face transformers)"
+        detail = " on top of EWMA" if "hybrid" in name else ""
+        quantile = ", empirical residual quantiles" if name.endswith("filtered") else ", normal quantiles"
+        methods[name] = ("machine_learning", f"{architecture} volatility forecast{detail}{quantile}")
+    method_ids = {name: i + 1 for i, name in enumerate(methods)}
 
     dim_asset = pd.DataFrame(
         {
@@ -96,8 +128,8 @@ def build_tables(prices, weights=DEFAULT_WEIGHTS, portfolio_value=PORTFOLIO_VALU
         {
             "method_id": list(method_ids.values()),
             "method_name": list(method_ids),
-            "family": [METHODS[m][0] for m in method_ids],
-            "description": [METHODS[m][1] for m in method_ids],
+            "family": [methods[m][0] for m in method_ids],
+            "description": [methods[m][1] for m in method_ids],
         }
     )
 
@@ -136,6 +168,9 @@ def build_tables(prices, weights=DEFAULT_WEIGHTS, portfolio_value=PORTFOLIO_VALU
             "es": long["es"],
         }
     )
+    if len(ml_rows):
+        ml_rows = ml_rows.assign(method_id=ml_rows["method"].map(method_ids)).drop(columns="method")
+        fact_risk_forecasts = pd.concat([fact_risk_forecasts, ml_rows[fact_risk_forecasts.columns]], ignore_index=True)
 
     historical, historical_pnl = stress.historical_stress(prices, w, portfolio_value)
     hypothetical, hypothetical_pnl = stress.hypothetical_stress(w, portfolio_value)
@@ -233,7 +268,9 @@ def main():
         create_schema(engine)
         print("Schema and views created")
         return
-    tables = build_tables(load_prices(refresh=args.refresh))
+    ml_path = Path(ML_RESULTS)
+    ml_forecasts = pd.read_csv(ml_path) if ml_path.exists() else None
+    tables = build_tables(load_prices(refresh=args.refresh), ml_forecasts=ml_forecasts)
     load(engine, tables)
     for name in LOAD_ORDER:
         print(f"{name:<24}{len(tables[name]):>8,} rows")

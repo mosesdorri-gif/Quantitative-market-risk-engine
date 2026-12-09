@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/mosesdorri-gif/Quantitative-market-risk-engine/actions/workflows/tests.yml/badge.svg)](https://github.com/mosesdorri-gif/Quantitative-market-risk-engine/actions/workflows/tests.yml)
 
-A Python risk engine for a multi-asset ETF portfolio. It estimates Value at Risk (VaR) and Expected Shortfall (ES) with eight methods, backtests every method on ten years of out-of-sample data, and runs historical, hypothetical and reverse stress tests.
+A Python risk engine for a multi-asset ETF portfolio. It estimates Value at Risk (VaR) and Expected Shortfall (ES) with eight methods, backtests every method on ten years of out-of-sample data, runs historical, hypothetical and reverse stress tests, and benchmarks LSTM and Hugging Face PatchTST volatility forecasters against GARCH.
 
 The logic lives in a tested Python package, `riskengine`. The notebooks walk through it step by step, one command builds the full report, and another loads everything into a PostgreSQL star schema where the backtests and risk analytics also run as SQL views.
 
@@ -26,6 +26,9 @@ python -m riskengine.report            # full report into results/
 python -m riskengine.report --refresh  # download fresh prices first
 pytest                                 # run the test suite
 jupyter lab                            # open the notebooks
+
+pip install -e ".[ml]"                 # PyTorch, transformers, Hugging Face Hub
+python -m riskengine.ml.run            # walk-forward LSTM and PatchTST vs GARCH, about 10 minutes on CPU
 
 docker compose up -d                   # start PostgreSQL 16
 python -m riskengine.db load           # load prices, returns, forecasts and stress results
@@ -58,8 +61,10 @@ riskengine/
   report.py       command-line report
   db.py           PostgreSQL loader and query helper
   sql/            star schema and analytics views
+  ml/             features, LSTM and PatchTST models, walk-forward training, evaluation, Hugging Face upload
+models/           trained weights (safetensors) and preprocessing for each network
 tests/            unit tests (pytest)
-01-08 notebooks   data exploration, portfolio risk, Monte Carlo, backtesting, stress testing, GARCH, ES quadrature, SQL analytics
+01-09 notebooks   data exploration, portfolio risk, Monte Carlo, backtesting, stress testing, GARCH, ES quadrature, SQL analytics, neural volatility
 docker-compose.yml  local PostgreSQL
 results/          output of the latest report run
 ```
@@ -100,9 +105,49 @@ All figures are one-day losses as a fraction of portfolio value, unless stated o
 - *Hypothetical scenarios* apply chosen shocks.
 - *Reverse stress test* finds the most plausible market move that produces a target loss. It moves along the covariance-implied direction and solves Σ w<sub>i</sub>(e<sup>k d<sub>i</sub></sup> − 1) = −L with Newton's method, falling back to bisection.
 
+## Neural network volatility forecasting
+
+Can deep learning forecast tomorrow's volatility better than GARCH? `riskengine.ml` trains a 2-layer **LSTM** (PyTorch) and a **PatchTST** transformer (Hugging Face `transformers`) on identical inputs and an identical loss, then compares them with GARCH(1,1), EWMA and a 250-day rolling volatility on the same 2,010 out-of-sample days (January 2018 to December 2025).
+
+- **Inputs:** 60-day windows of 11 features (portfolio and asset returns, 5-, 22- and 66-day realized volatility, EWMA volatility).
+- **Loss:** Gaussian negative log-likelihood of the next day's return, which is equivalent to QLIKE, plus a 0.2-weighted up/down classification head.
+- **Training:** walk-forward. Each model is retrained every 252 days on all earlier data, early-stopped on the last 20% of each training window, and averaged over 3 seeds. GARCH is refitted on the same schedule.
+- **Hybrid variants:** the networks predict a bounded correction to the EWMA variance, log σ² = log σ²<sub>EWMA</sub> + 2·tanh(f(x)/2).
+
+| Model | QLIKE ↓ | Mincer–Zarnowitz R² | Diebold–Mariano vs GARCH | p-value |
+|---|---|---|---|---|
+| LSTM hybrid | **0.361** | 0.178 | −0.65 | 0.51 |
+| GARCH(1,1) | 0.373 | **0.199** | benchmark | |
+| PatchTST hybrid | 0.396 | 0.142 | +1.17 | 0.24 |
+| EWMA | 0.419 | 0.131 | +2.67 | 0.008 |
+| LSTM | 0.488 | 0.075 | +2.07 | 0.038 |
+| PatchTST | 0.523 | 0.112 | +2.61 | 0.009 |
+| Rolling 250-day | 0.841 | 0.003 | +3.45 | <0.001 |
+
+**VaR from each forecast, 97.5%, 2,010 days, 50.3 breaches expected.** "Filtered" uses the empirical quantiles of each model's own standardized training residuals in place of normal quantiles.
+
+| Model | Breaches | Kupiec p | Cond. coverage p | ES Z2 |
+|---|---|---|---|---|
+| EWMA filtered | 54 | 0.597 | **0.442** | −0.09 |
+| PatchTST hybrid filtered | 56 | 0.420 | **0.413** | −0.20 |
+| GARCH filtered | 63 | 0.080 | **0.168** | −0.27 |
+| LSTM hybrid filtered | 68 | 0.016 | 0.006 | −0.49 |
+| GARCH (normal) | 76 | <0.001 | 0.002 | −0.75 |
+| LSTM (normal) | 89 | <0.001 | <0.001 | −1.21 |
+
+**Up/down prediction:** the LSTM was right on 56.2% of days and PatchTST on 55.4%, but predicting "up" every day scores 56.3%. AUC is below 0.5 for both, so there is no usable direction signal.
+
+**Takeaways**
+- Networks trained from scratch are significantly worse than GARCH. With about 2,000 noisy daily observations, a four-parameter model with the right structure is hard to beat.
+- Anchoring the network to EWMA gives the lowest QLIKE of any model, but the gain over GARCH is not statistically significant.
+- For VaR, tail calibration matters more than the volatility model: filtered quantiles turn failing models into passing ones at 97.5%.
+- Process note: the hybrids were added once, after the pure networks lost. Both are reported, and no hyperparameters were tuned on the test period.
+
+Trained weights are in `models/` and load with `LSTMVolatility.from_pretrained("models/lstm_hybrid")`. To publish them and the dataset to the Hugging Face Hub, run `HF_TOKEN=... python -m riskengine.ml.hub <your-username>`. That writes a model card with these results. Per-day forecasts for every model are in [`results/ml/forecasts_tableau.csv`](results/ml/forecasts_tableau.csv), in long format for Tableau.
+
 ## PostgreSQL analytics
 
-`python -m riskengine.db load` writes about 91,000 rows into a star schema in the `risk` schema:
+`python -m riskengine.db load` writes about 91,000 rows into a star schema in the `risk` schema, plus 48,000 neural-network forecast rows when `results/ml` exists:
 
 | Table | Grain | Rows |
 |---|---|---|
@@ -211,6 +256,12 @@ Each paper below is implemented in the engine.
 | Basel Committee on Banking Supervision (1996). *Supervisory framework for the use of backtesting in conjunction with the internal models approach to market risk capital requirements.* | Traffic light zones | `backtest.traffic_light` |
 | Acerbi, C. & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503. | ES as an integral of VaR | `quadrature.py`, notebook 07 |
 | Acerbi, C. & Székely, B. (2014). Backtesting expected shortfall. *Risk*, December 2014. | Z2 ES backtest | `backtest.acerbi_szekely_z2` |
+| Hochreiter, S. & Schmidhuber, J. (1997). Long short-term memory. *Neural Computation*, 9(8), 1735–1780. | LSTM network | `ml/models.py` |
+| Nie, Y., Nguyen, N. H., Sinthong, P. & Kalagnanam, J. (2023). A time series is worth 64 words: Long-term forecasting with transformers. *ICLR 2023*. | PatchTST encoder, via Hugging Face `transformers` | `ml/models.py` |
+| Kim, H. Y. & Won, C. H. (2018). Forecasting the volatility of stock price index: A hybrid model integrating LSTM with multiple GARCH-type models. *Expert Systems with Applications*, 103, 25–37. | Hybrid econometric and neural volatility models | hybrid variants |
+| Patton, A. J. (2011). Volatility forecast comparison using imperfect volatility proxies. *Journal of Econometrics*, 160(1), 246–256. | QLIKE loss for ranking volatility forecasts | `ml/evaluate.py` |
+| Diebold, F. X. & Mariano, R. S. (1995). Comparing predictive accuracy. *Journal of Business & Economic Statistics*, 13(3), 253–263. | Test of equal forecast accuracy | `ml/evaluate.diebold_mariano` |
+| Mincer, J. & Zarnowitz, V. (1969). The evaluation of economic forecasts. In *Economic Forecasts and Expectations*, NBER. | Forecast efficiency regression | `ml/evaluate.mincer_zarnowitz` |
 | Basel Committee on Banking Supervision (2019). *Minimum capital requirements for market risk* (FRTB). | 97.5% ES as the regulatory standard | confidence levels |
 
 ## Limitations
@@ -223,9 +274,8 @@ Each paper below is implemented in the engine.
 
 ## Roadmap
 
-- An LSTM volatility forecaster benchmarked against EWMA, GARCH and a Hugging Face PatchTST model, with forecasts fed into VaR and ES backtests
-- A model and dataset published on the Hugging Face Hub
-- A Power BI dashboard
+- A Tableau Public dashboard built on the PostgreSQL views and `results/ml/forecasts_tableau.csv`
+- Options and bond positions (Greeks, delta-gamma VaR, DV01)
 
 ## Disclaimer
 

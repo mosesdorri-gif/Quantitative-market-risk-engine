@@ -15,6 +15,22 @@ permissions:
 jobs:
   report:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: risk
+          POSTGRES_PASSWORD: risk
+          POSTGRES_DB: riskengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U risk -d riskengine"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://risk:risk@localhost:5432/riskengine
     steps:
       - uses: actions/checkout@v5
         with:
@@ -31,6 +47,8 @@ jobs:
           else
             python -m riskengine.report
           fi
+      - name: Load PostgreSQL
+        run: python -m riskengine.db load
       - name: Execute notebooks
         run: |
           for nb in 0*.ipynb; do

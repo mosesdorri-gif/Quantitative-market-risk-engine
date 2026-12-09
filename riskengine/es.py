@@ -42,13 +42,14 @@ def filtered_historical_es(returns, confidence=0.99, lam=0.94):
     return float(-standardized[standardized <= threshold].mean() * sigma_next)
 
 
-def cornish_fisher_es_from_moments(mean, std, skew, excess_kurtosis, confidence=0.99, grid_points=500):
+def cornish_fisher_es_from_moments(mean, std, skew, excess_kurtosis, confidence=0.99, nodes=64):
+    from riskengine.quadrature import expected_shortfall_from_quantile
     from riskengine.var import cornish_fisher_quantile
 
-    alpha = _alpha(confidence)
-    levels = (np.arange(grid_points) + 0.5) / grid_points * alpha
-    z_cf = cornish_fisher_quantile(stats.norm.ppf(levels), skew, excess_kurtosis)
-    return float(-(mean + std * z_cf.mean()))
+    def quantile(u):
+        return mean + std * cornish_fisher_quantile(stats.norm.ppf(u), skew, excess_kurtosis)
+
+    return expected_shortfall_from_quantile(quantile, confidence, "gauss_legendre", nodes)
 
 
 def cornish_fisher_es(returns, confidence=0.99):

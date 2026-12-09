@@ -5,6 +5,7 @@ from scipy.special import xlogy
 
 from riskengine.config import CONFIDENCE_LEVELS, ROLLING_WINDOW
 from riskengine.es import cornish_fisher_es_from_moments, normal_es_from_moments, student_t_es_from_params
+from riskengine.garch import conditional_variance, fit_garch
 from riskengine.montecarlo import var_es_from_simulations
 from riskengine.portfolio import align_weights
 from riskengine.var import (
@@ -24,6 +25,7 @@ METHODS = (
     "ewma",
     "filtered_historical",
     "monte_carlo",
+    "garch",
 )
 
 
@@ -41,6 +43,8 @@ def rolling_forecasts(
     ewma_lambda=0.94,
     n_simulations=10_000,
     seed=42,
+    garch_window=1000,
+    garch_refit_every=21,
 ):
     w = align_weights(weights, asset_simple_returns.columns)
     portfolio = (asset_simple_returns @ w).to_numpy()
@@ -52,6 +56,7 @@ def rolling_forecasts(
     w_array = w.to_numpy()
 
     rows = []
+    garch_fit = None
     for t in range(window, len(portfolio)):
         past = portfolio[t - window : t]
         row = {}
@@ -60,6 +65,13 @@ def rolling_forecasts(
             t_params = fit_student_t(past)
         if "cornish_fisher" in methods:
             skew, kurt = stats.skew(past), stats.kurtosis(past)
+        if "garch" in methods:
+            garch_past = portfolio[max(0, t - garch_window) : t]
+            if garch_fit is None or (t - window) % garch_refit_every == 0:
+                garch_fit = fit_garch(garch_past)
+            e = garch_past - garch_fit.mu
+            v = conditional_variance(e, garch_fit.omega, garch_fit.alpha, garch_fit.beta)
+            garch_sigma = np.sqrt(garch_fit.omega + garch_fit.alpha * e[-1] ** 2 + garch_fit.beta * v[-1])
         if "monte_carlo" in methods:
             past_log = asset_log[t - window : t]
             simulated = np.expm1(
@@ -88,6 +100,9 @@ def rolling_forecasts(
                 row[("filtered_historical", c, "es")] = tail_mean * sigma[t]
             if "monte_carlo" in methods:
                 row[("monte_carlo", c, "var")], row[("monte_carlo", c, "es")] = var_es_from_simulations(simulated, c)
+            if "garch" in methods:
+                row[("garch", c, "var")] = normal_var_from_moments(garch_fit.mu, garch_sigma, c)
+                row[("garch", c, "es")] = normal_es_from_moments(garch_fit.mu, garch_sigma, c)
         rows.append(row)
 
     forecasts = pd.DataFrame(rows, index=dates[window:])

@@ -1,0 +1,23 @@
+{
+  "sequence_length": 60,
+  "first_test_date": "2018-01-01",
+  "retrain_every": 252,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "max_epochs": 60,
+  "patience": 8,
+  "batch_size": 64,
+  "learning_rate": 0.001,
+  "weight_decay": 0.0001,
+  "direction_weight": 0.2,
+  "validation_fraction": 0.2,
+  "anchor": "none",
+  "log_variance_bound": 5.0,
+  "model_kwargs": {},
+  "test_start": "2018-01-03",
+  "test_end": "2025-12-31",
+  "test_days": 2010
+}

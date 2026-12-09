@@ -13,7 +13,6 @@ tags:
 - value-at-risk
 - time-series
 - {architecture_tag}
-license: mit
 ---
 
 # {title}
@@ -90,12 +89,44 @@ def push_models(namespace, names, results_dir="results/ml", repo_url="https://gi
         print(f"https://huggingface.co/{repo_id}")
 
 
-def push_dataset(namespace, results_dir="results/ml", private=False):
+DATASET_CARD = """---
+tags:
+- finance
+- time-series
+- volatility
+- value-at-risk
+pretty_name: ETF portfolio prices and volatility forecasts
+---
+
+# ETF portfolio prices and volatility forecasts
+
+Data behind the [Quantitative Market Risk Engine]({repo_url}).
+
+| File | Contents |
+|---|---|
+| `prices.csv` | Daily adjusted closes for SPY, QQQ, TLT, GLD and XLE, 2015-01-02 to 2025-12-31 (source: Yahoo Finance via yfinance) |
+| `forecasts.csv` | Out-of-sample next-day volatility, VaR and ES forecasts, 2018–2025, one row per day × model × quantile method, for LSTM, PatchTST, their EWMA hybrids, GARCH(1,1), EWMA and 250-day rolling volatility |
+
+Models: {model_links}
+
+```python
+from datasets import load_dataset
+forecasts = load_dataset("{repo_id}", data_files="forecasts.csv")["train"].to_pandas()
+```
+"""
+
+
+def push_dataset(namespace, model_names=(), results_dir="results/ml", repo_url="https://github.com/mosesdorri-gif/Quantitative-market-risk-engine", private=False):
     from huggingface_hub import HfApi
 
     api = HfApi(token=os.environ.get("HF_TOKEN"))
     repo_id = f"{namespace}/riskengine-etf-volatility"
     api.create_repo(repo_id, repo_type="dataset", private=private, exist_ok=True)
+    links = ", ".join(
+        f"[{name}](https://huggingface.co/{namespace}/riskengine-{name.replace('_', '-')})" for name in model_names
+    )
+    card = DATASET_CARD.format(repo_url=repo_url, repo_id=repo_id, model_links=links or "see the GitHub repository")
+    api.upload_file(path_or_fileobj=card.encode(), path_in_repo="README.md", repo_id=repo_id, repo_type="dataset")
     api.upload_file(path_or_fileobj="data/prices.csv", path_in_repo="prices.csv", repo_id=repo_id, repo_type="dataset")
     api.upload_file(path_or_fileobj=str(Path(results_dir) / "forecasts_tableau.csv"), path_in_repo="forecasts.csv", repo_id=repo_id, repo_type="dataset")
     print(f"https://huggingface.co/datasets/{repo_id}")
@@ -110,7 +141,7 @@ def main():
     args = parser.parse_args()
     push_models(args.namespace, args.models, private=args.private)
     if not args.skip_dataset:
-        push_dataset(args.namespace, private=args.private)
+        push_dataset(args.namespace, args.models, private=args.private)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,50 @@
+{
+  "feature_names": [
+    "return",
+    "abs_return",
+    "log_rv_5",
+    "log_rv_22",
+    "log_rv_66",
+    "log_ewma_vol",
+    "ret_SPY",
+    "ret_QQQ",
+    "ret_TLT",
+    "ret_GLD",
+    "ret_XLE"
+  ],
+  "feature_mean": [
+    0.04280483010690461,
+    0.5409858409956617,
+    -0.6076576064391603,
+    -0.4973635530744612,
+    -0.4397738200898218,
+    -0.46616141089987884,
+    0.05605442300417268,
+    0.07764161542728498,
+    -0.0021329971779539196,
+    0.03429480843861335,
+    0.03828372193329732
+  ],
+  "feature_std": [
+    0.800087018457304,
+    0.5910209862985198,
+    0.5887132286515669,
+    0.46930825089521033,
+    0.42473481640992083,
+    0.4450172769040725,
+    1.1153270207825363,
+    1.3838864942014653,
+    0.9615586379332756,
+    0.88590924349416,
+    1.8860827237065687
+  ],
+  "sequence_length": 60,
+  "return_scale": 100.0,
+  "anchor": "none",
+  "log_variance_bound": 5.0,
+  "outputs": [
+    "raw log-variance adjustment",
+    "logit of next-day return being positive"
+  ],
+  "log_variance": "base + bound * tanh(raw / bound), where base is 2 * log_ewma_vol when anchor is ewma, otherwise the training mean of log squared returns"
+}

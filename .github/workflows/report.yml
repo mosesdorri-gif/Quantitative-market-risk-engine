@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: report-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -64,5 +68,11 @@ jobs:
             echo "Results unchanged"
           else
             git commit -m "Update risk report results"
-            git push
+            branch="${{ github.head_ref || github.ref_name }}"
+            git fetch origin "$branch"
+            if [ "$(git rev-parse "origin/$branch")" != "$(git rev-parse HEAD~1)" ]; then
+              echo "Branch moved during this run; leaving the newer commit in place"
+            else
+              git push origin "HEAD:$branch"
+            fi
           fi

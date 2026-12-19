@@ -29,6 +29,7 @@ jupyter lab                            # open the notebooks
 
 pip install -e ".[ml]"                 # PyTorch, transformers, Hugging Face Hub
 python -m riskengine.ml.run            # walk-forward LSTM and PatchTST vs GARCH, about 10 minutes on CPU
+python -m riskengine.tableau           # CSV extracts for the Tableau dashboard
 
 docker compose up -d                   # start PostgreSQL 16
 python -m riskengine.db load           # load prices, returns, forecasts and stress results
@@ -62,6 +63,9 @@ riskengine/
   db.py           PostgreSQL loader and query helper
   sql/            star schema and analytics views
   ml/             features, LSTM and PatchTST models, walk-forward training, evaluation, Hugging Face upload
+  tableau.py      CSV extracts for Tableau
+tableau/          extracts used by the dashboard
+docs/             Tableau and Hugging Face guides
 models/           trained weights (safetensors) and preprocessing for each network
 tests/            unit tests (pytest)
 01-09 notebooks   data exploration, portfolio risk, Monte Carlo, backtesting, stress testing, GARCH, ES quadrature, SQL analytics, neural volatility
@@ -144,6 +148,11 @@ Can deep learning forecast tomorrow's volatility better than GARCH? `riskengine.
 - Process note: the hybrids were added once, after the pure networks lost. Both are reported, and no hyperparameters were tuned on the test period.
 
 Trained weights are in `models/` and load with `LSTMVolatility.from_pretrained("models/lstm_hybrid")`. To publish them and the dataset to the Hugging Face Hub, run `HF_TOKEN=... python -m riskengine.ml.hub <your-username>`. That writes a model card with these results. Per-day forecasts for every model are in [`results/ml/forecasts_tableau.csv`](results/ml/forecasts_tableau.csv), in long format for Tableau.
+
+## Tableau dashboard and Hugging Face
+
+- **Tableau:** `python -m riskengine.tableau` writes eight tidy CSV extracts to [`tableau/`](tableau): daily VaR/ES and breaches for every method, backtest scorecards, portfolio value and drawdown, stress P&L by asset, correlations, and the neural network forecasts. [`docs/tableau_dashboard.md`](docs/tableau_dashboard.md) gives sheet-by-sheet instructions for a three-page Tableau Public dashboard.
+- **Hugging Face:** `python -m riskengine.ml.hub <username>` publishes the hybrid LSTM and PatchTST models with generated model cards, plus the dataset. See [`docs/huggingface.md`](docs/huggingface.md).
 
 ## PostgreSQL analytics
 

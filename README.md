@@ -4,6 +4,10 @@
 
 A Python risk engine for a multi-asset ETF portfolio. It estimates Value at Risk (VaR) and Expected Shortfall (ES) with eight methods, backtests every method on ten years of out-of-sample data, runs historical, hypothetical and reverse stress tests, and benchmarks LSTM and Hugging Face PatchTST volatility forecasters against GARCH.
 
+**[Open the interactive dashboard](https://mosesdorri-gif.github.io/Quantitative-market-risk-engine/)** to explore every VaR model's breaches, the backtest scorecard, drawdowns, stress tests and the neural network forecasts in your browser.
+
+[![Risk dashboard preview](docs/dashboard_preview.png)](https://mosesdorri-gif.github.io/Quantitative-market-risk-engine/)
+
 The logic lives in a tested Python package, `riskengine`. The notebooks walk through it step by step, one command builds the full report, and another loads everything into a PostgreSQL star schema where the backtests and risk analytics also run as SQL views.
 
 ## Portfolio
@@ -30,6 +34,7 @@ jupyter lab                            # open the notebooks
 pip install -e ".[ml]"                 # PyTorch, transformers, Hugging Face Hub
 python -m riskengine.ml.run            # walk-forward LSTM and PatchTST vs GARCH, about 10 minutes on CPU
 python -m riskengine.tableau           # CSV extracts for the Tableau dashboard
+python -m riskengine.dashboard         # interactive HTML dashboard in docs/index.html
 
 docker compose up -d                   # start PostgreSQL 16
 python -m riskengine.db load           # load prices, returns, forecasts and stress results
@@ -64,8 +69,9 @@ riskengine/
   sql/            star schema and analytics views
   ml/             features, LSTM and PatchTST models, walk-forward training, evaluation, Hugging Face upload
   tableau.py      CSV extracts for Tableau
+  dashboard.py    interactive HTML dashboard built from the extracts
 tableau/          extracts used by the dashboard
-docs/             Tableau and Hugging Face guides
+docs/             interactive dashboard (GitHub Pages), Tableau and Hugging Face guides
 models/           trained weights (safetensors) and preprocessing for each network
 tests/            unit tests (pytest)
 01-09 notebooks   data exploration, portfolio risk, Monte Carlo, backtesting, stress testing, GARCH, ES quadrature, SQL analytics, neural volatility
@@ -151,6 +157,7 @@ Trained weights are in `models/` and load with `LSTMVolatility.from_pretrained("
 
 ## Tableau dashboard and Hugging Face
 
+- **Interactive dashboard:** `python -m riskengine.dashboard` turns the same extracts into one self-contained page, [`docs/index.html`](docs/index.html), served by GitHub Pages at [mosesdorri-gif.github.io/Quantitative-market-risk-engine/](https://mosesdorri-gif.github.io/Quantitative-market-risk-engine/). It has a method and confidence filter on the VaR chart, the backtest scorecard, drawdown, stress P&L, correlations and the neural network forecasts.
 - **Tableau:** `python -m riskengine.tableau` writes eight tidy CSV extracts to [`tableau/`](tableau): daily VaR/ES and breaches for every method, backtest scorecards, portfolio value and drawdown, stress P&L by asset, correlations, and the neural network forecasts. [`docs/tableau_dashboard.md`](docs/tableau_dashboard.md) gives sheet-by-sheet instructions for a three-page Tableau Public dashboard.
 - **Hugging Face:** `python -m riskengine.ml.hub <username>` publishes the hybrid LSTM and PatchTST models with generated model cards, plus the dataset. See [`docs/huggingface.md`](docs/huggingface.md).
 
